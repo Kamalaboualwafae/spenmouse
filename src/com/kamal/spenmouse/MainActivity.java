@@ -2,10 +2,11 @@ package com.kamal.spenmouse;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -36,11 +37,19 @@ public class MainActivity extends Activity {
     private static final int C_ACCENT = 0xFF5B8CFF;
     private static final int C_OK = 0xFF35C07A;
     private static final int C_WARN = 0xFFFFB020;
+    private static final int C_BAD = 0xFFFF5B5B;
 
-    private TextView svcPill, mousePill, sensValue;
-    private Button mainBtn;
+    private TextView svcPill, penPill, mousePill, sensValue, rateText, modeText;
+    private Button mainBtn, airBtn, padBtn, modeBtn;
     private SeekBar sensBar;
-    private LinearLayout root;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            refresh();
+            ui.postDelayed(this, 700);
+        }
+    };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -51,80 +60,99 @@ public class MainActivity extends Activity {
         scroll.setBackgroundColor(C_BG);
         scroll.setFillViewport(true);
 
-        root = new LinearLayout(this);
+        LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setPadding(dp(20), dp(28), dp(20), dp(28));
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView title = text("ماوس القلم", 27, C_TEXT, Typeface.BOLD);
-        root.addView(title);
-        TextView sub = text("حوّل قلم S Pen لماوس كيتحكم فالهاتف كامل.", 13.5f, C_MUTED, Typeface.NORMAL);
+        root.addView(text("ماوس القلم", 27, C_TEXT, Typeface.BOLD));
+        TextView sub = text("خلّي الهاتف فالطابلة وتحكّم فيه بالقلم من بعيد.", 13.5f, C_MUTED, Typeface.NORMAL);
         LinearLayout.LayoutParams lp = wrap(); lp.topMargin = dp(6); lp.bottomMargin = dp(20);
         root.addView(sub, lp);
 
-        // -------- card 1: accessibility service
+        // ---------------- card 1: accessibility
         LinearLayout c1 = card();
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        row1.setGravity(Gravity.CENTER_VERTICAL);
-        TextView t1 = text("١ · خدمة الوصول", 16.5f, C_TEXT, Typeface.BOLD);
-        row1.addView(t1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        svcPill = pill();
-        row1.addView(svcPill);
-        c1.addView(row1);
-        c1.addView(body("أندرويد ما كيسمحش لأي تطبيق يشغّل خدمة الوصول بوحدو. خاصك تفعّلها بيدك مرة وحدة، ومن بعد كتخدم بوحدها."));
+        c1.addView(rowWithPill("١ · خدمة الوصول", svcPill = pill()));
+        c1.addView(body("أندرويد ما كيسمحش لأي تطبيق يشغّل خدمة الوصول بوحدو. خاصك تفعّلها بيدك مرة وحدة."));
         Button b1 = button("فتح إعدادات الوصول", false);
         b1.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openAccessibilitySettings(); }
         });
         c1.addView(b1);
-        c1.addView(hint("فالإعدادات: إمكانية الوصول ← التطبيقات المثبتة ← ماوس القلم ← تشغيل."));
         root.addView(c1);
 
-        // -------- card 2: run
+        // ---------------- card 2: air control
         LinearLayout c2 = card();
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        row2.setGravity(Gravity.CENTER_VERTICAL);
-        row2.addView(text("٢ · الماوس", 16.5f, C_TEXT, Typeface.BOLD),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        mousePill = pill();
-        row2.addView(mousePill);
-        c2.addView(row2);
-        mainBtn = button("تشغيل الماوس", true);
-        mainBtn.setOnClickListener(new View.OnClickListener() {
+        c2.addView(rowWithPill("٢ · القلم فالسماء", penPill = pill()));
+        c2.addView(body("خرّج القلم من الفتحة. كيخدم غير ملي يكون خارج الهاتف ومقرون بالبلوتوث، ولازم «Air actions» تكون مفتوحة: الإعدادات ← الميزات المتقدمة ← S Pen ← Air actions."));
+
+        airBtn = button("تشغيل التحكم بالقلم", true);
+        airBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (!serviceEnabled()) {
-                    toast("فعّل خدمة الوصول أولاً");
-                    openAccessibilitySettings();
-                    return;
-                }
-                MouseService s = MouseService.get();
-                if (s == null) {
-                    toast("الخدمة مازال ما واجداش، عاود من بعد ثانية");
-                    return;
-                }
-                if (s.isShown()) { s.hide(); }
-                else { s.show(); toast("الماوس تدار. حرّك القلم فوق اللوحة."); }
+                MouseService s = requireService();
+                if (s == null) return;
+                boolean on = s.isAirEnabled() && s.isShown();
+                s.setAirEnabled(!on);
                 refresh();
             }
         });
-        c2.addView(mainBtn);
+        c2.addView(airBtn);
 
+        rateText = text("— /ث", 30, C_ACCENT, Typeface.BOLD);
+        LinearLayout.LayoutParams rlp = wrap(); rlp.topMargin = dp(14);
+        rateText.setGravity(Gravity.CENTER);
+        c2.addView(rateText, rlp);
+        TextView rateHint = text("حرّك القلم فالهوا دابا: هاد الرقم خاصو يطلع فوق الصفر. إلا بقى صفر، القلم ما كيبعتش إشارات.", 11.5f, C_MUTED, Typeface.NORMAL);
+        rateHint.setGravity(Gravity.CENTER);
+        c2.addView(rateHint);
+
+        modeBtn = button("الوضع: مؤشر", false);
+        LinearLayout.LayoutParams mlp = wrap(); mlp.topMargin = dp(14);
+        modeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                MouseService s = requireService();
+                if (s == null) return;
+                s.toggleMode();
+                refresh();
+            }
+        });
+        c2.addView(modeBtn, mlp);
+        modeText = text("«سكرولي»: حرّك القلم فوق/تحت باش تسكرولي فـتيك توك وإنستغرام.", 11.5f, 0x8A8A93A6, Typeface.NORMAL);
+        LinearLayout.LayoutParams mtlp = wrap(); mtlp.topMargin = dp(8);
+        c2.addView(modeText, mtlp);
+        root.addView(c2);
+
+        // ---------------- card 3: optional pad
+        LinearLayout c3 = card();
+        c3.addView(rowWithPill("٣ · لوحة اللمس (اختياري)", mousePill = pill()));
+        c3.addView(body("لوحة صغيرة كتستعملها بالقلم على الشاشة ولا بالصبع، ملي يكون القلم مسدود ولا ما بغيتيش تحرك يدك فالهوا."));
+        padBtn = button("تشغيل اللوحة", false);
+        padBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                MouseService s = requireService();
+                if (s == null) return;
+                s.setPadVisible(!s.isPadVisible());
+                refresh();
+            }
+        });
+        c3.addView(padBtn);
+        root.addView(c3);
+
+        // ---------------- card 4: sensitivity
+        LinearLayout c4 = card();
+        c4.addView(text("سرعة المؤشر", 16.5f, C_TEXT, Typeface.BOLD));
+        c4.addView(body("كتأثر على حركة المؤشر فالهوا وعلى اللوحة بجوج. جرّب حتى تلقالك واحدة مريحة."));
         LinearLayout sensRow = new LinearLayout(this);
         sensRow.setOrientation(LinearLayout.HORIZONTAL);
         sensRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         sensRow.setGravity(Gravity.CENTER_VERTICAL);
-        sensRow.addView(text("سرعة المؤشر", 13.5f, C_MUTED, Typeface.NORMAL),
+        sensRow.addView(text("السرعة", 13.5f, C_MUTED, Typeface.NORMAL),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         sensValue = text("2.2×", 13.5f, C_ACCENT, Typeface.BOLD);
         sensRow.addView(sensValue);
-        LinearLayout.LayoutParams slp = wrap(); slp.topMargin = dp(14);
-        c2.addView(sensRow, slp);
+        c4.addView(sensRow);
 
         sensBar = new SeekBar(this);
         sensBar.setMax(100);
@@ -143,24 +171,23 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
         });
-        c2.addView(sensBar);
-        c2.addView(hint("كل ما زادت، كل ما تحرك المؤشر أكثر بنفس حركة القلم."));
-        root.addView(c2);
+        c4.addView(sensBar);
+        root.addView(c4);
 
-        // -------- card 3: how to use
-        LinearLayout c3 = card();
-        c3.addView(text("كيفاش تستعملو", 16.5f, C_TEXT, Typeface.BOLD));
+        // ---------------- card 5: how to use
+        LinearLayout c5 = card();
+        c5.addView(text("كيفاش تستعملو", 16.5f, C_TEXT, Typeface.BOLD));
         String[] steps = new String[]{
-                "حرّك القلم فوق لوحة اللمس ← المؤشر كيتحرك فنفس اللحظة.",
-                "ضربة خفيفة على اللوحة = ضغطة فبلاصة المؤشر (كتحل التطبيقات).",
-                "ضغطة طويلة بلا حركة = سحب: حرّك القلم وانت ضاغط، ومنين ترفع كتحل.",
-                "▲ ▼ = سكرولي فوق / تحت فأي تطبيق (تيك توك، إنستغرام، فيسبوك...). بقّي ضاغط باش يتكرر.",
-                "رجوع / تطبيقات = التنقل بين التطبيقات.",
-                "المقبض الفوق فلوحة اللمس = تحريك اللوحة فين بغيت. ✕ = تسد الماوس.",
-                "إلا وصلت لآخر الشاشة، رفع القلم وعاود اسحب من جديد."
+                "خرّج القلم من الفتحة، وخليه فالمدى (حوالي 10 متر).",
+                "حرّك القلم فالهوا ← المؤشر كيتبعو.",
+                "زر القلم = ضغطة فبلاصة المؤشر. كتحل التطبيقات، وكتضغط فـتيك توك.",
+                "بدّل لـ«سكرولي» من الشريط الفوق ولا من هنا، وحرّك القلم فوق/تحت باش تسكرولي.",
+                "فـ«سكرولي» زر القلم كيرجعك للمؤشر.",
+                "الشريط الفوق كيبين الوضع وعدد إشارات القلم فالثانية، ودوزو فين بغيت.",
+                "«✕» فلوحة اللمس كتسد الماوس كامل؛ رجع من هنا."
         };
-        for (String s : steps) c3.addView(bullet(s));
-        root.addView(c3);
+        for (String s : steps) c5.addView(bullet(s));
+        root.addView(c5);
 
         TextView foot = text("بلا أنترنت · بلا إعلانات · بلا حساب · ما كيقراش محتوى الشاشة", 11.5f, 0x66FFFFFF, Typeface.NORMAL);
         LinearLayout.LayoutParams flp = wrap(); flp.topMargin = dp(18);
@@ -173,17 +200,68 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refresh();
+        ui.removeCallbacks(tick);
+        ui.postDelayed(tick, 700);
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        ui.removeCallbacks(tick);
+    }
+
+    private MouseService requireService() {
+        MouseService s = MouseService.get();
+        if (s == null) {
+            if (!serviceEnabled()) {
+                toast("فعّل خدمة الوصول أولاً");
+                openAccessibilitySettings();
+            } else {
+                toast("الخدمة مازال ما واجداش، عاود من بعد ثانية");
+            }
+            return null;
+        }
+        return s;
     }
 
     private void refresh() {
         boolean enabled = serviceEnabled();
         setPill(svcPill, enabled ? "مفعّلة" : "ماشي مفعّلة", enabled ? C_OK : C_WARN);
-        boolean running = MouseService.isShown();
-        setPill(mousePill, running ? "خدّام" : "واقف", running ? C_OK : C_MUTED);
-        mainBtn.setText(running ? "إيقاف الماوس" : "تشغيل الماوس");
-        mainBtn.setBackground(roundRect(running ? 0xFF2A303C : C_ACCENT, dp(13)));
-        mainBtn.setTextColor(running ? C_TEXT : 0xFF0B1220);
-        mainBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        MouseService s = MouseService.get();
+        boolean running = s != null && s.isShown();
+        boolean air = s != null && s.isAirEnabled() && s.isShown();
+
+        String state = s != null ? s.getAirState() : AirPen.STATE_IDLE;
+        if (AirPen.STATE_CONNECTED.equals(state)) setPill(penPill, "متصل", C_OK);
+        else if (AirPen.STATE_CONNECTING.equals(state)) setPill(penPill, "كيتوصل", C_WARN);
+        else if (AirPen.STATE_UNSUPPORTED.equals(state)) setPill(penPill, "غير مدعوم", C_BAD);
+        else if (AirPen.STATE_FAILED.equals(state)) setPill(penPill, "فشل", C_BAD);
+        else setPill(penPill, "واقف", C_MUTED);
+
+        airBtn.setText(air ? "إيقاف التحكم بالقلم" : "تشغيل التحكم بالقلم");
+        airBtn.setBackground(roundRect(air ? 0xFF2A303C : C_ACCENT, dp(13)));
+        airBtn.setTextColor(air ? C_TEXT : 0xFF0B1220);
+        airBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        if (air && s != null) {
+            rateText.setText(s.getRate() + " /ث");
+            rateText.setTextColor(s.getRate() > 0 ? C_OK : C_WARN);
+        } else {
+            rateText.setText("— /ث");
+            rateText.setTextColor(C_MUTED);
+        }
+
+        int mode = s != null ? s.getMode() : MouseService.MODE_CURSOR;
+        modeBtn.setText(mode == MouseService.MODE_SCROLL ? "الوضع: سكرولي" : "الوضع: مؤشر");
+        modeBtn.setBackground(roundRectStroke(0x1FFFFFFF, dp(13), C_STROKE, dp(1)));
+
+        boolean pad = s != null && s.isPadVisible();
+        setPill(mousePill, pad ? "خدّامة" : "واقفة", pad ? C_OK : C_MUTED);
+        padBtn.setText(pad ? "إيقاف اللوحة" : "تشغيل اللوحة");
+
+        if (!enabled) {
+            airBtn.setEnabled(true);
+        }
     }
 
     private boolean serviceEnabled() {
@@ -212,6 +290,17 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------- ui helpers
 
+    private LinearLayout rowWithPill(String title, TextView pill) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(text(title, 16.5f, C_TEXT, Typeface.BOLD),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(pill);
+        return row;
+    }
+
     private LinearLayout card() {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -238,13 +327,6 @@ public class MainActivity extends Activity {
     private TextView body(String s) {
         TextView t = text(s, 13, C_MUTED, Typeface.NORMAL);
         LinearLayout.LayoutParams lp = wrap(); lp.topMargin = dp(10); lp.bottomMargin = dp(14);
-        t.setLayoutParams(lp);
-        return t;
-    }
-
-    private TextView hint(String s) {
-        TextView t = text(s, 11.5f, 0x8A8A93A6, Typeface.NORMAL);
-        LinearLayout.LayoutParams lp = wrap(); lp.topMargin = dp(10);
         t.setLayoutParams(lp);
         return t;
     }
@@ -283,7 +365,7 @@ public class MainActivity extends Activity {
     private void setPill(TextView t, String label, int color) {
         t.setText(label);
         t.setTextColor(color);
-        GradientDrawable d = roundRectStroke((color & 0x00FFFFFF) | 0x26000000, dp(20), 0, 0);
+        GradientDrawable d = roundRect((color & 0x00FFFFFF) | 0x26000000, dp(20));
         d.setStroke(dp(1), (color & 0x00FFFFFF) | 0x55000000);
         t.setBackground(d);
     }
