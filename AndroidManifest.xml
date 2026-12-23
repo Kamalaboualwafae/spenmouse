@@ -2,6 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.kamal.spenmouse">
 
+    <!-- Android 11+ package visibility: the SDK checks this package by name before binding,
+         and a filtered NameNotFoundException reads to it as "device does not support S Pen". -->
+    <queries>
+        <package android:name="com.samsung.android.service.aircommand" />
+        <intent>
+            <action android:name="com.samsung.android.service.aircommand.remotespen.external.RemoteSpenBindingService" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -13,6 +22,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:label="@string/app_name"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
