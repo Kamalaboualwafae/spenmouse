@@ -1,39 +1,39 @@
-# ماوس القلم — S Pen Mouse
+# ماوس القلم — S Pen Air Mouse
 
-تطبيق أندرويد كيخلّي قلم S Pen يولي ماوس على شاشة الهاتف: مؤشر كيبان فوق كل التطبيقات،
-تحركو بالقلم، تضغط، تسكرولي، وتسحب — فأي تطبيق، بلا أنترنت وبلا حساب.
+تطبيق أندرويد كيخلّي قلم S Pen يتحكم فالهاتف من بعيد: الهاتف كيبقى فالطابلة، وانت كتحرك القلم
+فالهوا والمؤشر كيتبعو. زر القلم = ضغطة. وفيه وضع «سكرولي» لتيك توك وإنستغرام.
 
-An Android accessibility app that turns the S Pen into an on-screen mouse pointer for the
-phone itself: move, click, scroll and drag in any app.
+An Android accessibility app that turns the S Pen into an air mouse for the phone itself:
+move the cursor through the air, press the pen button to click, switch to scroll mode for feeds.
+A floating trackpad is included as an optional second mode.
 
-## كيفاش كيخدم / How it works
+## How it works
 
-- `MouseService` — `AccessibilityService` with `canPerformGestures`. It adds two overlay
-  windows through `TYPE_ACCESSIBILITY_OVERLAY`: the pad (touchable) and the cursor
-  (`FLAG_NOT_TOUCHABLE`). Gestures are injected with `dispatchGesture()`.
-- `PadView` — the floating trackpad, drawn entirely on a Canvas. The pen's `MotionEvent`
-  deltas move the cursor 1:1 × sensitivity. No smoothing filter, no velocity accumulator:
-  the cursor stops the moment the pen stops.
-- `CursorView` — the arrow.
-- `MainActivity` — Arabic setup flow (enable the accessibility service, start the mouse,
-  sensitivity).
+- `AirPen` — wrapper over Samsung's **S Pen Remote SDK** (`spenremote-v1.0.1`, 2019).
+  Two units: `TYPE_AIR_MOTION` gives `AirMotionEvent.getDeltaX()/getDeltaY()` per report,
+  `TYPE_BUTTON` gives `ACTION_DOWN`/`ACTION_UP`. No absolute position, no documented report rate.
+- `MouseService` — `AccessibilityService` with `canPerformGestures`. Owns three
+  `TYPE_ACCESSIBILITY_OVERLAY` windows (cursor, mode chip, optional pad) and injects gestures.
+- `ChipView` — the mode chip: shows the mode and the live pen report rate, tap to switch mode.
+- `PadView` — optional floating trackpad (pen tip or finger) for when the pen is stowed.
+- `MainActivity` — Arabic setup: accessibility service, pen connection, live report rate,
+  mode, sensitivity.
 
-## Latency notes
+## Click latency
 
-- The click is a single `dispatchGesture()` tap fired on the pad's `ACTION_DOWN`/`ACTION_UP`
-  of a tap. Nothing waits for a gesture to complete.
-- Cursor window moves are coalesced to one `updateViewLayout()` per frame, so a 360 Hz pen
-  stream cannot flood the window manager.
-- Drag uses one continued `StrokeDescription` (`willContinue = true`) chained as the pen
-  moves, with a 30 s safety stop.
+The click is dispatched on the pen button's `ACTION_DOWN`, as a 35 ms tap at the cursor. It does
+not wait for the button release or for any gesture to finish. (PenMouse S dispatches on release
+with the hold duration replayed as the gesture, which is why its click feels late.)
 
 ## Build
 
 `./build.sh` with `VC` and `VN` env vars (aapt2 + javac + d8 + zipalign + apksigner).
+The Samsung SDK jars are not committed here; `build.sh` fetches the official v1.0.1 binaries from
+a public project that vendors them. Get them from Samsung Developer to be strict about licensing.
 
 ## Limitations
 
+- Air control needs the S Pen out of its slot, paired, and "Air actions" enabled.
 - Works on the phone screen only, not in DeX.
-- Apps that block injected gestures (some banking / DRM apps) will ignore the click.
-- Requires the accessibility service to be enabled by hand (Android does not allow an app to
-  enable it for itself).
+- Apps that block injected gestures (banking, DRM) will ignore the click.
+- Drag is available in the pad mode; the air mode clicks, it does not drag.
