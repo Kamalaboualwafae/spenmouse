@@ -223,7 +223,7 @@ public class PadView extends View {
                         return true;
                     }
                 } else if (active == R_TRACK) {
-                    h.postDelayed(longPress, 430);
+                    h.postDelayed(longPress, 550);
                 } else if (active == R_CLICK) {
                     svc.click();
                     invalidate();
