@@ -131,10 +131,11 @@ public class MainActivity extends Activity {
         float saved = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getFloat(K_SENS, MouseService.SENS_DEFAULT);
         sensBar.setProgress(sensToProgress(saved));
+        sensValue.setText(String.format(java.util.Locale.US, "%.1f×", saved));
         sensBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
                 float s = progressToSens(p);
-                sensValue.setText(String.format("%.1f×", s));
+                sensValue.setText(String.format(java.util.Locale.US, "%.1f×", s));
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putFloat(K_SENS, s).apply();
                 MouseService ms = MouseService.get();
                 if (ms != null) ms.sens = s;
