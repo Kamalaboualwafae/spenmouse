@@ -39,7 +39,8 @@ public class MainActivity extends Activity {
     private static final int C_WARN = 0xFFFFB020;
     private static final int C_BAD = 0xFFFF5B5B;
 
-    private TextView svcPill, penPill, mousePill, sensValue, rateText, modeText;
+    private TextView svcPill, penPill, mousePill, sensValue, rateText, modeText, diagText;
+    private AirPen airPen;
     private Button mainBtn, airBtn, padBtn, modeBtn;
     private SeekBar sensBar;
 
@@ -93,8 +94,18 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 MouseService s = requireService();
                 if (s == null) return;
-                boolean on = s.isAirEnabled() && s.isShown();
-                s.setAirEnabled(!on);
+                boolean on = s.isAirEnabled() && s.isShown() && airPen != null;
+                if (on) {
+                    stopPen();
+                    s.setAirEnabled(false);
+                } else {
+                    s.setAirEnabled(true);
+                    startPen();
+                    toast("الماوس خدام. التيليفون فطبلة دابا.");
+                    ui.postDelayed(new Runnable() {
+                        @Override public void run() { moveTaskToBack(true); }
+                    }, 1200);
+                }
                 refresh();
             }
         });
@@ -107,6 +118,11 @@ public class MainActivity extends Activity {
         TextView rateHint = text("حرّك القلم فالهوا دابا: هاد الرقم خاصو يطلع فوق الصفر. إلا بقى صفر، القلم ما كيبعتش إشارات.", 11.5f, C_MUTED, Typeface.NORMAL);
         rateHint.setGravity(Gravity.CENTER);
         c2.addView(rateHint);
+
+        diagText = text("", 10, 0x8A8A93A6, Typeface.NORMAL);
+        diagText.setTextIsSelectable(true);
+        LinearLayout.LayoutParams dlp = wrap(); dlp.topMargin = dp(10);
+        c2.addView(diagText, dlp);
 
         modeBtn = button("الوضع: مؤشر", false);
         LinearLayout.LayoutParams mlp = wrap(); mlp.topMargin = dp(14);
@@ -199,9 +215,36 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        MouseService s = MouseService.get();
+        // the SDK connection lives with this Activity, so reopen = reconnect
+        if (s != null && s.isAirEnabled() && (airPen == null || !airPen.isConnected())) {
+            startPen();
+        }
         refresh();
         ui.removeCallbacks(tick);
         ui.postDelayed(tick, 700);
+    }
+
+    @Override public void onBackPressed() {
+        // keep this Activity (and the pen connection) alive instead of finishing
+        moveTaskToBack(true);
+    }
+
+    private void startPen() {
+        MouseService s = MouseService.get();
+        if (s == null) return;
+        if (airPen == null) airPen = new AirPen(s.getAirCallback());
+        s.attachAir(airPen);
+        airPen.connect(this);
+    }
+
+    private void stopPen() {
+        if (airPen != null) {
+            try { airPen.disconnect(this); } catch (Throwable ignored) { }
+            airPen = null;
+        }
+        MouseService s = MouseService.get();
+        if (s != null) s.detachAir();
     }
 
     @Override protected void onPause() {
@@ -249,6 +292,10 @@ public class MainActivity extends Activity {
         } else {
             rateText.setText("— /ث");
             rateText.setTextColor(C_MUTED);
+        }
+        if (diagText != null) {
+            String d = s != null ? s.getAirDiag() : "";
+            diagText.setText(d == null || d.length() == 0 ? "" : "تشخيص: " + d);
         }
 
         int mode = s != null ? s.getMode() : MouseService.MODE_CURSOR;
