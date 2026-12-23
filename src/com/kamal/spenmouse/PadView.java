@@ -50,6 +50,7 @@ public class PadView extends View {
 
     private int active = R_NONE, pressed = R_NONE;
     private float lastX, lastY, lastRawX, lastRawY, downX, downY;
+    private static final boolean HOVER_MOVES_CURSOR = false;
     private boolean moved, hovering;
     private boolean showHint = true;
 
@@ -272,6 +273,7 @@ public class PadView extends View {
                 if (svc.isDragActive()) svc.dragTo(svc.cursorX, svc.cursorY);
                 if (showHint) {
                     showHint = false;
+                    invalidate();
                 }
                 return true;
             }
@@ -314,7 +316,7 @@ public class PadView extends View {
             return true;
         }
         if (action == MotionEvent.ACTION_HOVER_MOVE) {
-            if (regionAt(e.getX(), e.getY()) == R_TRACK && !svc.isDragActive()) {
+            if (HOVER_MOVES_CURSOR && regionAt(e.getX(), e.getY()) == R_TRACK && !svc.isDragActive()) {
                 float dx = e.getX() - lastX;
                 float dy = e.getY() - lastY;
                 lastX = e.getX();
@@ -322,7 +324,7 @@ public class PadView extends View {
                 if (Math.abs(dx) < dp(30) && Math.abs(dy) < dp(30)) {
                     float s = svc.sens;
                     svc.moveCursorBy(dx * s, dy * s);
-                    if (showHint) showHint = false;
+                    if (showHint) { showHint = false; invalidate(); }
                 }
             } else {
                 lastX = e.getX();
