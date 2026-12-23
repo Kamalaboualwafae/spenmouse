@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 
@@ -51,6 +52,29 @@ public class MouseService extends AccessibilityService {
     private WindowManager.LayoutParams padLp;
     private final Handler h = new Handler(Looper.getMainLooper());
 
+    // ---- air control (S Pen Remote SDK)
+    static final int MODE_CURSOR = 0, MODE_SCROLL = 1;
+    static final String K_AIR = "air";
+    static final String K_MODE = "mode";
+    static final String K_CHIPX = "chipx";
+    static final String K_CHIPY = "chipy";
+    static final String K_PAD = "pad";
+    private static final float AIR_K = 10f;         // px per raw SDK delta unit, before sensitivity
+    private static final float AIR_MAX_STEP = 140f; // clamp one report so a spike cannot teleport
+    private static final float SCROLL_STEP = 3.0f;
+    private static final long SCROLL_COOLDOWN_MS = 210;
+
+    private boolean airEnabled;
+    private int mode = MODE_CURSOR;
+    private AirPen airPen;
+    private String airState = AirPen.STATE_IDLE;
+    private ChipView chipView;
+    private WindowManager.LayoutParams chipLp;
+    private float scrollAccum;
+    private long lastScrollAt;
+    private int rateCount, rateValue;
+    private long rateStart;
+
     private SharedPreferences prefs;
     int screenW = 1080, screenH = 2340;
     int cursorX = 540, cursorY = 1170;
@@ -81,6 +105,8 @@ public class MouseService extends AccessibilityService {
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         sens = prefs.getFloat(K_SENS, SENS_DEFAULT);
+        airEnabled = prefs.getBoolean(K_AIR, false);
+        mode = prefs.getInt(K_MODE, MODE_CURSOR);
         readScreen();
         if (prefs.getBoolean(K_RUNNING, false)) {
             // restore after the service reconnects (reboot / service restart)
@@ -152,16 +178,19 @@ public class MouseService extends AccessibilityService {
 
         // pad first, cursor second: the later window is on top, and the arrow must never be
         // hidden by the pad when it moves across it.
-        padView = new PadView(this);
-        padLp = baseParams(dp(PadView.W_DP), dp(PadView.H_DP), true, "SpenMousePad");
-        padLp.x = prefs.getInt(K_PX, dp(8));
-        padLp.y = prefs.getInt(K_PY, screenH - dp(PadView.H_DP) - dp(150));
-        clampPad();
-        try {
-            wm.addView(padView, padLp);
-        } catch (Throwable t) {
-            padView = null;
-            return;
+        if (prefs.getBoolean(K_PAD, false)) addPad();
+
+        if (airEnabled) {
+            chipView = new ChipView(this);
+            chipLp = baseParams(dp(ChipView.W_DP), dp(ChipView.H_DP), true, "SpenMouseChip");
+            chipLp.x = prefs.getInt(K_CHIPX, (screenW - dp(ChipView.W_DP)) / 2);
+            chipLp.y = prefs.getInt(K_CHIPY, dp(40));
+            clampChip();
+            try {
+                wm.addView(chipView, chipLp);
+            } catch (Throwable t) {
+                chipView = null;
+            }
         }
 
         cursorView = new CursorView(this);
@@ -178,6 +207,8 @@ public class MouseService extends AccessibilityService {
         }
         shown = true;
         prefs.edit().putBoolean(K_RUNNING, true).apply();
+        if (mode == MODE_SCROLL && cursorView != null) cursorView.setVisibility(View.INVISIBLE);
+        if (airEnabled) startAir();
     }
 
     void hide() {
@@ -187,6 +218,11 @@ public class MouseService extends AccessibilityService {
 
     private void removeAll() {
         endDrag();
+        stopAir();
+        if (chipView != null) {
+            try { wm.removeView(chipView); } catch (Throwable ignored) { }
+            chipView = null;
+        }
         h.removeCallbacks(applyRunnable);
         applyPending = false;
         if (padView != null) {
@@ -265,12 +301,19 @@ public class MouseService extends AccessibilityService {
         tap(cursorX, cursorY);
     }
 
-    /** True when the cursor sits on the pad, where an injected touch would hit our own window. */
+    /** True when the cursor sits on one of our own windows, where an injected touch would hit us. */
     private boolean cursorOverPad() {
-        if (padLp == null) return false;
-        int pw = dp(PadView.W_DP), ph = dp(PadView.H_DP);
-        return cursorX >= padLp.x && cursorX <= padLp.x + pw
-                && cursorY >= padLp.y && cursorY <= padLp.y + ph;
+        if (padLp != null) {
+            int pw = dp(PadView.W_DP), ph = dp(PadView.H_DP);
+            if (cursorX >= padLp.x && cursorX <= padLp.x + pw
+                    && cursorY >= padLp.y && cursorY <= padLp.y + ph) return true;
+        }
+        if (chipLp != null) {
+            int cw = dp(ChipView.W_DP), ch = dp(ChipView.H_DP);
+            if (cursorX >= chipLp.x && cursorX <= chipLp.x + cw
+                    && cursorY >= chipLp.y && cursorY <= chipLp.y + ch) return true;
+        }
+        return false;
     }
 
     private void tap(int x, int y) {
@@ -419,6 +462,211 @@ public class MouseService extends AccessibilityService {
 
     private void dispatchGestureSafe(GestureDescription g) {
         try { dispatchGesture(g, null, null); } catch (Throwable ignored) { }
+    }
+
+
+    void setPadVisible(boolean on) {
+        prefs.edit().putBoolean(K_PAD, on).apply();
+        if (on) {
+            if (!shown) show();
+            if (padView == null && shown) addPad();
+        } else if (padView != null) {
+            endDrag();
+            savePadPosition();
+            try { wm.removeView(padView); } catch (Throwable ignored) { }
+            padView = null;
+            if (!airEnabled) hide();
+        }
+    }
+
+    boolean isPadVisible() { return padView != null; }
+
+    private void addPad() {
+        padView = new PadView(this);
+        padLp = baseParams(dp(PadView.W_DP), dp(PadView.H_DP), true, "SpenMousePad");
+        padLp.x = prefs.getInt(K_PX, dp(8));
+        padLp.y = prefs.getInt(K_PY, screenH - dp(PadView.H_DP) - dp(150));
+        clampPad();
+        try {
+            wm.addView(padView, padLp);
+        } catch (Throwable t) {
+            padView = null;
+        }
+    }
+
+    // ---------------------------------------------------------------- air control
+
+    boolean isAirEnabled() { return airEnabled; }
+    String getAirState() { return airState; }
+    int getMode() { return mode; }
+    int getRate() {
+        if (rateStart != 0 && android.os.SystemClock.uptimeMillis() - rateStart > 1500) return 0;
+        return rateValue;
+    }
+
+    void setAirEnabled(boolean on) {
+        airEnabled = on;
+        prefs.edit().putBoolean(K_AIR, on).apply();
+        if (on) {
+            if (!shown) show();
+            if (chipView == null && shown) addChip();
+            startAir();
+        } else {
+            stopAir();
+            setMode(MODE_CURSOR);
+            if (chipView != null) {
+                try { wm.removeView(chipView); } catch (Throwable ignored) { }
+                chipView = null;
+            }
+            if (!isPadVisible()) hide();
+        }
+    }
+
+    private void addChip() {
+        chipView = new ChipView(this);
+        chipLp = baseParams(dp(ChipView.W_DP), dp(ChipView.H_DP), true, "SpenMouseChip");
+        chipLp.x = prefs.getInt(K_CHIPX, (screenW - dp(ChipView.W_DP)) / 2);
+        chipLp.y = prefs.getInt(K_CHIPY, dp(40));
+        clampChip();
+        try {
+            wm.addView(chipView, chipLp);
+        } catch (Throwable t) {
+            chipView = null;
+        }
+    }
+
+    private void startAir() {
+        if (!shown) return;
+        if (airPen == null) airPen = new AirPen(airCallback);
+        airPen.connect(this);
+    }
+
+    private void stopAir() {
+        if (airPen != null) {
+            try { airPen.disconnect(this); } catch (Throwable ignored) { }
+        }
+        airState = AirPen.STATE_IDLE;
+        rateValue = 0;
+        rateCount = 0;
+        repaintChip();
+    }
+
+    void setMode(int m) {
+        mode = m;
+        prefs.edit().putInt(K_MODE, m).apply();
+        if (cursorView != null) {
+            cursorView.setVisibility(m == MODE_SCROLL ? View.INVISIBLE : View.VISIBLE);
+        }
+        repaintChip();
+    }
+
+    void toggleMode() {
+        setMode(mode == MODE_CURSOR ? MODE_SCROLL : MODE_CURSOR);
+    }
+
+    private void repaintChip() {
+        if (chipView != null) chipView.invalidate();
+    }
+
+    private final AirPen.Callback airCallback = new AirPen.Callback() {
+        @Override public void onMotion(final float dx, final float dy, long ts) {
+            h.post(new Runnable() { @Override public void run() { handleAirMotion(dx, dy); } });
+        }
+        @Override public void onButton(final int action, long ts) {
+            h.post(new Runnable() { @Override public void run() { handlePenButton(action); } });
+        }
+        @Override public void onState(final String s) {
+            h.post(new Runnable() { @Override public void run() {
+                airState = s;
+                repaintChip();
+            } });
+        }
+    };
+
+    private void handleAirMotion(float dx, float dy) {
+        tickRate();
+        if (!shown) return;
+        if (mode == MODE_CURSOR) {
+            float k = sens * AIR_K;
+            float mx = dx * k;
+            float my = -dy * k;            // pen up = cursor up
+            if (mx > AIR_MAX_STEP) mx = AIR_MAX_STEP;
+            if (mx < -AIR_MAX_STEP) mx = -AIR_MAX_STEP;
+            if (my > AIR_MAX_STEP) my = AIR_MAX_STEP;
+            if (my < -AIR_MAX_STEP) my = -AIR_MAX_STEP;
+            moveCursorBy(mx, my);
+        } else {
+            scrollAccum += dy;
+            if (Math.abs(scrollAccum) >= SCROLL_STEP) {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now - lastScrollAt >= SCROLL_COOLDOWN_MS) {
+                    lastScrollAt = now;
+                    int dir = scrollAccum > 0 ? -1 : 1;
+                    scrollAccum = 0;
+                    scrollAtCenter(dir);
+                }
+            }
+        }
+    }
+
+    private void handlePenButton(int action) {
+        if (!shown) return;
+        if (action == com.samsung.android.sdk.penremote.ButtonEvent.ACTION_DOWN) {
+            if (mode == MODE_CURSOR) {
+                click();                    // fired on the press, not on the release
+            } else {
+                setMode(MODE_CURSOR);       // way back to the cursor from scroll mode
+            }
+        }
+    }
+
+    private void tickRate() {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (rateStart == 0) rateStart = now;
+        rateCount++;
+        if (now - rateStart >= 1000) {
+            rateValue = rateCount;
+            rateCount = 0;
+            rateStart = now;
+            repaintChip();
+        }
+    }
+
+    private void scrollAtCenter(int dir) {
+        int span = Math.min(screenH / 3, dp(430));
+        int half = span / 2;
+        int cx = screenW / 2;
+        int cy = screenH / 2;
+        int y1 = dir > 0 ? cy + half : cy - half;
+        int y2 = dir > 0 ? cy - half : cy + half;
+        Path p = new Path();
+        p.moveTo(cx, y1);
+        p.lineTo(cx, y2);
+        dispatchGestureSafe(new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, 190))
+                .build());
+    }
+
+    void moveChipBy(float dx, float dy) {
+        if (chipLp == null || chipView == null) return;
+        chipLp.x += Math.round(dx);
+        chipLp.y += Math.round(dy);
+        clampChip();
+        try { wm.updateViewLayout(chipView, chipLp); } catch (Throwable ignored) { }
+    }
+
+    private void clampChip() {
+        int w = dp(ChipView.W_DP), h = dp(ChipView.H_DP);
+        if (chipLp.x < 0) chipLp.x = 0;
+        if (chipLp.y < 0) chipLp.y = 0;
+        if (chipLp.x > screenW - w) chipLp.x = screenW - w;
+        if (chipLp.y > screenH - h) chipLp.y = screenH - h;
+    }
+
+    void saveChipPosition() {
+        if (chipLp != null && prefs != null) {
+            prefs.edit().putInt(K_CHIPX, chipLp.x).putInt(K_CHIPY, chipLp.y).apply();
+        }
     }
 
     int dp(float v) {
