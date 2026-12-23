@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ماوس القلم</string>
+    <string name="service_label">ماوس القلم</string>
+    <string name="service_description">كيحوّل قلم S Pen لماوس: مؤشر كيبان فوق الشاشة، ضغط، سكرولي، وسحب فجميع التطبيقات. التطبيق ما كيقراش محتوى الشاشة.</string>
+</resources>
