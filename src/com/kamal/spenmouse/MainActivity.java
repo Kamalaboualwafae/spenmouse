@@ -54,6 +54,25 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        try {
+            buildUi();
+        } catch (Throwable t) {
+            crashScreen(t);
+        }
+    }
+
+    private void crashScreen(Throwable t) {
+        String text = CrashGuard.describe(Thread.currentThread(), t);
+        try { CrashGuard.save(this, text); } catch (Throwable ignored) { }
+        try {
+            Intent i = new Intent(this, CrashActivity.class);
+            i.putExtra("text", text);
+            startActivity(i);
+        } catch (Throwable ignored) { }
+        finish();
+    }
+
+    private void buildUi() {
         getWindow().setStatusBarColor(C_BG);
         getWindow().setNavigationBarColor(C_BG);
 
@@ -67,6 +86,27 @@ public class MainActivity extends Activity {
         root.setPadding(dp(20), dp(28), dp(20), dp(28));
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final String lastCrash = CrashGuard.readLast(this);
+        if (lastCrash != null) {
+            LinearLayout box = card();
+            TextView h = text("آخر خطأ مسجل", 15, 0xFFFF6B6B, Typeface.BOLD);
+            box.addView(h);
+            TextView body = text(lastCrash, 10, 0xFFE8ECF3, Typeface.NORMAL);
+            body.setTextIsSelectable(true);
+            body.setTypeface(Typeface.MONOSPACE);
+            LinearLayout.LayoutParams blp = wrap(); blp.topMargin = dp(8);
+            box.addView(body, blp);
+            Button clear = button("مسح الخطأ", false);
+            clear.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    CrashGuard.clear(MainActivity.this);
+                    recreate();
+                }
+            });
+            box.addView(clear);
+            root.addView(box);
+        }
 
         root.addView(text("ماوس القلم", 27, C_TEXT, Typeface.BOLD));
         TextView sub = text("خلّي الهاتف فالطابلة وتحكّم فيه بالقلم من بعيد.", 13.5f, C_MUTED, Typeface.NORMAL);
@@ -215,11 +255,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        MouseService s = MouseService.get();
-        // the SDK connection lives with this Activity, so reopen = reconnect
-        if (s != null && s.isAirEnabled() && (airPen == null || !airPen.isConnected())) {
-            startPen();
-        }
         refresh();
         ui.removeCallbacks(tick);
         ui.postDelayed(tick, 700);
@@ -231,11 +266,17 @@ public class MainActivity extends Activity {
     }
 
     private void startPen() {
-        MouseService s = MouseService.get();
-        if (s == null) return;
-        if (airPen == null) airPen = new AirPen(s.getAirCallback());
-        s.attachAir(airPen);
-        airPen.connect(this);
+        try {
+            MouseService s = MouseService.get();
+            if (s == null) return;
+            if (airPen == null) airPen = new AirPen(s.getAirCallback());
+            s.attachAir(airPen);
+            airPen.connect(this);
+        } catch (Throwable t) {
+            try { CrashGuard.save(this, CrashGuard.describe(Thread.currentThread(), t)); }
+            catch (Throwable ignored) { }
+            toast("ما قدرتش نتصل بالقلم: " + t.getClass().getSimpleName());
+        }
     }
 
     private void stopPen() {
@@ -267,6 +308,15 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
+        try {
+            refreshInner();
+        } catch (Throwable t) {
+            try { CrashGuard.save(this, CrashGuard.describe(Thread.currentThread(), t)); }
+            catch (Throwable ignored) { }
+        }
+    }
+
+    private void refreshInner() {
         boolean enabled = serviceEnabled();
         setPill(svcPill, enabled ? "مفعّلة" : "ماشي مفعّلة", enabled ? C_OK : C_WARN);
 
