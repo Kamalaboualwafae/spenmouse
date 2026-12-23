@@ -208,7 +208,7 @@ public class MouseService extends AccessibilityService {
         shown = true;
         prefs.edit().putBoolean(K_RUNNING, true).apply();
         if (mode == MODE_SCROLL && cursorView != null) cursorView.setVisibility(View.INVISIBLE);
-        if (airEnabled) startAir();
+        // the SDK connection is owned by MainActivity: it needs an Activity context
     }
 
     void hide() {
@@ -510,7 +510,6 @@ public class MouseService extends AccessibilityService {
         if (on) {
             if (!shown) show();
             if (chipView == null && shown) addChip();
-            startAir();
         } else {
             stopAir();
             setMode(MODE_CURSOR);
@@ -535,16 +534,26 @@ public class MouseService extends AccessibilityService {
         }
     }
 
-    private void startAir() {
-        if (!shown) return;
-        if (airPen == null) airPen = new AirPen(airCallback);
-        airPen.connect(this);
+    /** The Activity owns the SDK connection (the SDK refuses a non-Activity Context). */
+    void attachAir(AirPen pen) {
+        airPen = pen;
+        airState = pen != null ? pen.getState() : AirPen.STATE_IDLE;
+        repaintChip();
+    }
+
+    void detachAir() {
+        airPen = null;
+        airState = AirPen.STATE_IDLE;
+        rateValue = 0;
+        rateCount = 0;
+        repaintChip();
+    }
+
+    String getAirDiag() {
+        return airPen != null ? airPen.getDiag() : "";
     }
 
     private void stopAir() {
-        if (airPen != null) {
-            try { airPen.disconnect(this); } catch (Throwable ignored) { }
-        }
         airState = AirPen.STATE_IDLE;
         rateValue = 0;
         rateCount = 0;
@@ -568,7 +577,9 @@ public class MouseService extends AccessibilityService {
         if (chipView != null) chipView.invalidate();
     }
 
-    private final AirPen.Callback airCallback = new AirPen.Callback() {
+    AirPen.Callback getAirCallback() { return airCallback; }
+
+    final AirPen.Callback airCallback = new AirPen.Callback() {
         @Override public void onMotion(final float dx, final float dy, long ts) {
             h.post(new Runnable() { @Override public void run() { handleAirMotion(dx, dy); } });
         }
