@@ -101,6 +101,15 @@ public class MouseService extends AccessibilityService {
 
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
+        try {
+            initService();
+        } catch (Throwable t) {
+            try { CrashGuard.save(this, CrashGuard.describe(Thread.currentThread(), t)); }
+            catch (Throwable ignored) { }
+        }
+    }
+
+    private void initService() {
         sInstance = this;
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -169,6 +178,16 @@ public class MouseService extends AccessibilityService {
     }
 
     void show() {
+        try {
+            showInner();
+        } catch (Throwable t) {
+            shown = false;
+            try { CrashGuard.save(this, CrashGuard.describe(Thread.currentThread(), t)); }
+            catch (Throwable ignored) { }
+        }
+    }
+
+    private void showInner() {
         if (shown) return;
         readScreen();
         sens = prefs.getFloat(K_SENS, SENS_DEFAULT);
