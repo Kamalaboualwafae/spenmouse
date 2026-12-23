@@ -261,20 +261,28 @@ public class MouseService extends AccessibilityService {
     // ---------------------------------------------------------------- actions
 
     void click() {
-        if (dragActive) return;
+        if (dragActive || cursorOverPad()) return;
         tap(cursorX, cursorY);
+    }
+
+    /** True when the cursor sits on the pad, where an injected touch would hit our own window. */
+    private boolean cursorOverPad() {
+        if (padLp == null) return false;
+        int pw = dp(PadView.W_DP), ph = dp(PadView.H_DP);
+        return cursorX >= padLp.x && cursorX <= padLp.x + pw
+                && cursorY >= padLp.y && cursorY <= padLp.y + ph;
     }
 
     private void tap(int x, int y) {
         Path p = new Path();
         p.moveTo(x, y);
         dispatchGestureSafe(new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(p, 0, 45))
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, 35))
                 .build());
     }
 
     void scroll(int dir) {
-        if (dragActive) return;
+        if (dragActive || cursorOverPad()) return;
         int span = Math.min(screenH / 3, dp(430));
         int half = span / 2;
         int cx = cursorX;
